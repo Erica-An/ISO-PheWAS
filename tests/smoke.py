@@ -9,13 +9,13 @@ from tempfile import TemporaryDirectory
 from openpyxl import load_workbook
 import pandas as pd
 
+from phewas.paths import ISO_FILE
 from tests.synthetic import generate
 
 
 def verify(work):
     # Verify cohort and model counts
     assert len(pd.read_csv(work / "datasets/cohort_complete.csv")) == 1980
-    assert json.loads((work / "Flow/counts.json").read_text())["saved_cohort_identical_keys"]
     for name in ["Linear", "Linear_M2", "Nonlinear"]:
         kind = "nonlinear" if name == "Nonlinear" else "linear"
         result = pd.read_csv(work / name / f"{kind}_all_results.csv")
@@ -55,7 +55,8 @@ def main():
         root = Path(tmp)
         source, work = root / "input", root / "work"
         generate(source)
-        cmd = [sys.executable, "run.py", "--input-dir", str(source), "--work-dir", str(work),
+        cmd = [sys.executable, "run.py", "--input-dir", str(source),
+               "--iso-file", str(source / ISO_FILE.name), "--work-dir", str(work),
                "--bootstrap", "6", "--jobs", "2"]
         subprocess.run(cmd, cwd=Path(__file__).resolve().parents[1], check=True)
         verify(work)

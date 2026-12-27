@@ -18,20 +18,22 @@ Choose a new directory for the example inputs. The first command creates `exampl
 
 ```bash
 python -c "from pathlib import Path; from tests.synthetic import generate; generate(Path('example-inputs'))"
-python run.py --input-dir example-inputs --work-dir example-results --steps cohort flow table1
+python run.py --input-dir example-inputs --iso-file example-inputs/dataset_ISO_luna_cross_sectional_for_github.csv --work-dir example-results --steps cohort table1
 ```
 
-Open `example-results/Table1/Table1.csv` for the participant characteristics and `example-results/Flow/flow_counts.csv` for the number of participants at each selection step. The values come from simulated data.
+Open `example-results/Table1/Table1.csv` for the participant characteristics. The values come from simulated data.
 
 ## Study data
 
-The study used [Human Sleep Project v3.0](https://bdsp.io/content/hsp/3.0/). Access is restricted. This repository contains no participant data.
+The study used [Human Sleep Project v3.0](https://bdsp.io/content/hsp/3.0/). Access is restricted.
 
-We selected sleep studies, extracted EEG measures with Luna and mapped ICD codes to phecodes before running this code. The scripts start from the resulting tables. See `docs/inputs.md` for file names, columns and units.
+`data/dataset_ISO_luna_cross_sectional_for_github.csv` contains the final cohort of 9,301 participants, with their Human Sleep Project identifiers and the eight ISO features. The features are already averaged across left and right channels. The cohort is final, so the code checks it but excludes no one. The clinical, sleep, race and diagnosis tables are not included.
+
+We selected sleep studies, extracted EEG measures with Luna and mapped ICD codes to phecodes before running this code. We also applied the study exclusions beforehand. The scripts start from the resulting tables. See `docs/inputs.md` for file names, columns and units.
 
 ## Run the full analysis
 
-With the ten study files in `inputs/`, run the following command from the repository root. Keep the input and output directories in a secure location because some outputs contain participant-level records.
+The ISO file is read from `data/` by default. With the other nine study files in `inputs/`, run the following command from the repository root. Keep the input and output directories in a secure location because some outputs contain participant-level records.
 
 ```bash
 python run.py --input-dir inputs --work-dir work
@@ -46,4 +48,4 @@ python -m unittest discover -v
 python -m tests.smoke
 ```
 
-The first command runs the unit tests. The second runs all 20 steps on simulated data with six bootstrap replicates. The full analysis uses 1,000 replicates by default.
+The first command runs the unit tests. The second runs all 19 steps on simulated data with six bootstrap replicates. The full analysis uses 1,000 replicates by default.

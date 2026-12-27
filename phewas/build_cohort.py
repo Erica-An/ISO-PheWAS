@@ -6,7 +6,7 @@ import argparse
 import numpy as np
 import pandas as pd
 
-from phewas.paths import CLINICAL, INPUT, WORK
+from phewas.paths import CLINICAL, INPUT, ISO_FILE, WORK
 
 # Define input and output paths
 INPUT_DIR = INPUT
@@ -18,18 +18,14 @@ SITES = ['S0001', 'I0004', 'I0006']  # Exclude I0002 for missing BMI
 MEDS = ['benzodiazepines', 'antidepressants', 'sedatives',
         'antiepileptics', 'stimulants']
 
-# Pair left and right channels
-REGIONS = {'C_ALPHA': ('C3M2_ALPHA', 'C4M1_ALPHA'),
-           'C_FASTSIGMA': ('C3M2_FASTSIGMA', 'C4M1_FASTSIGMA'),
-           'F_SLOWSIGMA': ('F3M2_SLOWSIGMA', 'F4M1_SLOWSIGMA'),
-           'O_FASTSIGMA': ('O1M2_FASTSIGMA', 'O2M1_FASTSIGMA')}
-ISO_PAIRS = {f'ISO_{metric}_{region}': [f'ISO_{metric}_{c}' for c in channels]
-             for metric in ['BP', 'PK_FREQ'] for region, channels in REGIONS.items()}
+# ISO features, already averaged across left and right channels
+ISO = [f'ISO_{metric}_{region}' for metric in ['BP', 'PK_FREQ']
+       for region in ['C_ALPHA', 'C_FASTSIGMA', 'F_SLOWSIGMA', 'O_FASTSIGMA']]
 
 SLEEP = ['TST_h', 'WASO_min', 'N1%', 'N2%', 'N3%', 'REM%', 'AHI', 'ArI', 'PLMI']
 DATES = ['StartDateTime', 'last_note_date', 'date_of_death']
 COVARIATES = ['Age', 'Sex', 'BMI', 'AHI', *MEDS]
-PATIENT_COLUMNS = [*KEYS, *ISO_PAIRS, *COVARIATES, 'Race',
+PATIENT_COLUMNS = [*KEYS, *ISO, *COVARIATES, 'Race',
                    *[c for c in SLEEP if c != 'AHI'], *DATES,
                    'TimeToCensoring', 'TimeToDeath']
 DIAGNOSIS_COLUMNS = ['Phecode', 'PhecodeString', 'PhecodeCategory',
@@ -58,20 +54,14 @@ def read_table(path, columns):
     return normalize_keys(frame, path.name)
 
 
-def build_cohort(input_dir, sleep_file=SLEEP_FILE, clinical_file=CLINICAL):
-    channels = [c for pair in ISO_PAIRS.values() for c in pair]
-    patients = read_table(input_dir / 'dataset_ISO_luna_cross_sectional.csv', KEYS + channels)
+def build_cohort(input_dir, sleep_file=SLEEP_FILE, clinical_file=CLINICAL, iso_file=ISO_FILE):
+    # The ISO file defines the final cohort
+    patients = read_table(iso_file, KEYS + ISO)
 
     # Require one PSG per participant
     if patients.duplicated(KEYS[:2]).any():
-        raise ValueError('ISO contains multiple PSGs per patient; verify upstream earliest-PSG selection')
-    n_input = len(patients)
-
-    # Average available channels by region
-    for name, pair in ISO_PAIRS.items():
-        values = patients[pair].apply(pd.to_numeric, errors='raise')
-        patients[name] = values.replace([np.inf, -np.inf], np.nan).mean(axis=1)
-    patients = patients.drop(columns=channels)
+        raise ValueError('ISO contains multiple PSGs per patient')
+    patients[ISO] = patients[ISO].apply(pd.to_numeric, errors='raise')
 
     # Match records by PSG session
     sleep = read_table(sleep_file, KEYS + SLEEP)
@@ -93,18 +83,24 @@ def build_cohort(input_dir, sleep_file=SLEEP_FILE, clinical_file=CLINICAL):
                          ('TimeToDeath', 'date_of_death')]:
         patients[target] = (patients[date].dt.normalize() - baseline).dt.days.astype('Int64')
 
-    # Use the same M1/M2 cohort
-    complete = (patients[[*ISO_PAIRS, *COVARIATES]].notna().all(axis=1)
-                & np.isfinite(patients[[*ISO_PAIRS, *numeric]]).all(axis=1))
-    valid = (patients.Sex.isin(['F', 'M']) & patients.BMI.gt(0)
-             & patients.AHI.ge(0) & patients[MEDS].isin([0, 1]).all(axis=1))
-    eligible = patients.SiteID.isin(SITES) & patients.Age.ge(18) & complete & valid
-    censor_ok = patients.TimeToCensoring.isna() | patients.TimeToCensoring.gt(0)
-    n_nonpositive = int((eligible & ~censor_ok).sum())
-    cohort = patients.loc[eligible & censor_ok, PATIENT_COLUMNS].sort_values(KEYS)
-    if cohort.empty:
-        raise ValueError('No eligible participants remain; check the input data')
-    print(f'Input ISO: {n_input:,}; excluded censoring time <= 0: {n_nonpositive:,}; final: {len(cohort):,}')
+    # Check the cohort without filtering it
+    checks = {
+        'study site': patients.SiteID.isin(SITES),
+        'complete ISO features': np.isfinite(patients[ISO]).all(axis=1),
+        'complete covariates': (patients[COVARIATES].notna().all(axis=1)
+                                & np.isfinite(patients[numeric]).all(axis=1)),
+        'age >= 18': patients.Age.ge(18),
+        'valid covariates': (patients.Sex.isin(['F', 'M']) & patients.BMI.gt(0)
+                             & patients.AHI.ge(0) & patients[MEDS].isin([0, 1]).all(axis=1)),
+        'censoring time missing or > 0': patients.TimeToCensoring.isna() | patients.TimeToCensoring.gt(0),
+    }
+    failed = {name: int((~ok.fillna(False).astype(bool)).sum()) for name, ok in checks.items()}
+    failed = {name: n for name, n in failed.items() if n}
+    if failed or patients.empty:
+        raise ValueError(f'Input tables do not match the final cohort (n={len(patients):,}); '
+                         f'participants failing each check: {failed}')
+    cohort = patients[PATIENT_COLUMNS].sort_values(KEYS)
+    print(f'Participants: {len(cohort):,}')
     print('By site: ' + '; '.join(f'{s}={int(cohort.SiteID.eq(s).sum()):,}' for s in SITES))
     print(f'Retained with missing censoring time: {cohort.TimeToCensoring.isna().sum():,}')
     return cohort.reset_index(drop=True)
@@ -178,6 +174,7 @@ def main():
     parser.add_argument('--input-dir', type=Path, default=INPUT_DIR)
     parser.add_argument('--sleep-file', type=Path)
     parser.add_argument('--clinical-file', type=Path)
+    parser.add_argument('--iso-file', type=Path, default=ISO_FILE)
     parser.add_argument('--output-dir', type=Path, default=OUTPUT_DIR)
     args = parser.parse_args()
     input_dir, output_dir = args.input_dir.resolve(), args.output_dir.resolve()
@@ -185,7 +182,7 @@ def main():
         raise ValueError('Output must not be the source data directory or its ancestor')
     sleep_file = args.sleep_file or input_dir / 'sleep_parameters_v2.csv'
     clinical = args.clinical_file or (CLINICAL if input_dir == INPUT else input_dir / 'clinical.parquet')
-    cohort = build_cohort(input_dir, sleep_file, clinical)
+    cohort = build_cohort(input_dir, sleep_file, clinical, args.iso_file)
     diagnoses = load_diagnoses(input_dir, cohort)
     save_datasets(cohort, diagnoses, output_dir)
     print('M1 and M2 share the same cohort.')

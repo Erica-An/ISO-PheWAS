@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from phewas import build_cohort as schema
+from phewas.paths import ISO_FILE
 
 
 def generate(directory: Path):
@@ -40,14 +41,13 @@ def generate(directory: Path):
         sleep[name] = rng.uniform(3, 12, n)
     sleep.to_csv(directory / "sleep_parameters_v2.csv", index=False)
 
-    # Simulate a missing channel value
+    # Simulate the eight ISO features
     iso = keys.copy()
     z = rng.normal(size=(8, n))
-    for i, pair in enumerate(schema.ISO_PAIRS.values()):
-        for channel in pair:
-            iso[channel] = (3 + z[i] * 0.4 + rng.normal(0, 0.02, n)) * (0.008 if i >= 4 else 1)
-    iso.loc[0, schema.ISO_PAIRS["ISO_BP_C_ALPHA"][0]] = np.nan
-    iso.to_csv(directory / "dataset_ISO_luna_cross_sectional.csv", index=False)
+    for i, name in enumerate(schema.ISO):
+        noise = (rng.normal(0, 0.02, n) + rng.normal(0, 0.02, n)) / 2  # Left and right channels
+        iso[name] = (3 + z[i] * 0.4 + noise) * (0.008 if i >= 4 else 1)
+    iso.to_csv(directory / ISO_FILE.name, index=False)
 
     # Simulate a nonlinear association
     outcomes = [("296.22", "Artificial outcome", "mental disorders"),

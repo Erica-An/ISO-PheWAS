@@ -30,10 +30,18 @@ STEPS = {
     "figS3": "figures.figure_s3_spline_sensitivity",
     "figS4": "figures.figure_s4_stratified_phewas",
 }
+# The manuscript comparisons require the original study results
+STUDY_STEPS = {
+    "antidepressants": "sensitivity_antidepressants",
+    "s10": "tables.make_supplementary_s10",
+    "figS5": "figures.figure_s5_antidepressant_forest",
+    "figS6": "figures.figure_s6_antidepressant_partial_dependence",
+}
 MODELS = {"linear", "nonlinear", "prediction", "ahi", "splines", "strata", "m2"}
 
 
 def main():
+    steps = {**STEPS, **STUDY_STEPS}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input-dir", type=Path, default=INPUT, help="Prepared input tables")
     parser.add_argument("--clinical-file", type=Path, help="Alternative to INPUT_DIR/clinical.parquet")
@@ -42,9 +50,10 @@ def main():
     parser.add_argument("--work-dir", type=Path, default=WORK, help="Analysis output directory")
     parser.add_argument("--jobs", type=int, default=4, help="Maximum workers per analysis (default 4)")
     parser.add_argument("--bootstrap", type=int, default=1000, help="Bootstrap replicates (study default: 1000)")
-    parser.add_argument("--steps", nargs="+", choices=STEPS, help="Run selected steps in order")
+    parser.add_argument("--steps", nargs="+", choices=steps,
+                        help="Run selected steps in order. Antidepressant analyses require explicit selection.")
     parser.add_argument("--skip-figures", action="store_true", help="Skip figures and figure-specific fits")
-    parser.add_argument("--overwrite", action="store_true", help="Allow overwriting existing results")
+    parser.add_argument("--overwrite", action="store_true", help="Allow overwriting results for the default steps")
     parser.add_argument("--dry-run", action="store_true", help="Show commands without running them")
     args = parser.parse_args()
 
@@ -61,8 +70,8 @@ def main():
         parser.error("Use a dedicated work directory separate from the code")
 
     # Preserve order for selected steps
-    selected = [s for s in STEPS if (not args.steps or s in args.steps)
-                and not (args.skip_figures and s.startswith("fig"))]
+    requested = args.steps or STEPS
+    selected = [s for s in steps if s in requested and not (args.skip_figures and s.startswith("fig"))]
     if not selected:
         parser.error("No steps selected")
     if (not args.dry_run and "cohort" in selected and work.exists() and
@@ -76,10 +85,10 @@ def main():
         print("Test run. The study used 1,000 bootstrap replicates.", flush=True)
 
     for step in selected:
-        cmd = [sys.executable, "-m", "phewas." + STEPS[step]]
-        if step in MODELS or step == "fig5":
+        cmd = [sys.executable, "-m", "phewas." + steps[step]]
+        if step in MODELS or step in {"antidepressants", "fig5", "figS6"}:
             cmd += ["--n-jobs", str(args.jobs)]
-        if step in {"prediction", "fig5"}:
+        if step in {"prediction", "fig5", "figS6"}:
             cmd += ["--n-bootstrap", str(args.bootstrap)]
         if step in MODELS and args.overwrite:
             cmd.append("--overwrite")
